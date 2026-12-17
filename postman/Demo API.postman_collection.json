@@ -1,0 +1,562 @@
+{
+  "info": {
+    "_postman_id": "4e5acbd2-8e30-4c40-b127-485da4b2440c",
+    "name": "Demo API",
+    "description": "Self-contained local demo collection. Enter login credentials in the Login request and task IDs in each task request. Login stores access and refresh tokens in collection variables. Protected requests automatically refresh the access token shortly before it expires, for up to 15 minutes after login; logout revokes the refresh session and clears both tokens.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const requestName = pm.info.requestName;",
+          "const shouldSkipRefresh = requestName === \"Login\" || requestName === \"Refresh access token\";",
+          "const accessToken = pm.collectionVariables.get(\"accessToken\");",
+          "const refreshToken = pm.collectionVariables.get(\"refreshToken\");",
+          "const expiresAt = Date.parse(pm.collectionVariables.get(\"accessTokenExpiresAt\") || \"\");",
+          "const refreshBeforeExpiryMs = 30000;",
+          "const accessTokenIsFresh = accessToken && Number.isFinite(expiresAt) && expiresAt > Date.now() + refreshBeforeExpiryMs;",
+          "",
+          "if (!shouldSkipRefresh && !accessTokenIsFresh) {",
+          "    if (!refreshToken) {",
+          "        throw new Error(\"No valid refresh token is saved. Run Authentication → Login first.\");",
+          "    }",
+          "",
+          "    const configuredBaseUrl = pm.collectionVariables.get(\"baseUrl\");",
+          "    if (!configuredBaseUrl) {",
+          "        throw new Error(\"The collection variable baseUrl is not set.\");",
+          "    }",
+          "    const baseUrl = configuredBaseUrl.replace(/\\/+$/, \"\");",
+          "",
+          "    let refreshResponse;",
+          "    try {",
+          "        refreshResponse = await pm.sendRequest({",
+          "            url: baseUrl + \"/api/auth/refresh\",",
+          "            method: \"POST\",",
+          "            header: { \"Content-Type\": \"application/json\" },",
+          "            body: {",
+          "                mode: \"raw\",",
+          "                raw: JSON.stringify({ refreshToken: refreshToken })",
+          "            }",
+          "        });",
+          "    } catch (error) {",
+          "        throw new Error(\"Automatic token refresh request failed: \" + error.message);",
+          "    }",
+          "",
+          "    if (refreshResponse.code < 200 || refreshResponse.code >= 300) {",
+          "        pm.collectionVariables.unset(\"accessToken\");",
+          "        pm.collectionVariables.unset(\"accessTokenExpiresAt\");",
+          "        pm.collectionVariables.unset(\"refreshToken\");",
+          "        throw new Error(\"Automatic token refresh was rejected. Run Authentication → Login again.\");",
+          "    }",
+          "",
+          "    let refreshedTokens;",
+          "    try {",
+          "        refreshedTokens = refreshResponse.json();",
+          "    } catch (error) {",
+          "        throw new Error(\"Automatic token refresh returned an invalid response.\");",
+          "    }",
+          "",
+          "    if (!refreshedTokens.accessToken || !refreshedTokens.expiresAt) {",
+          "        throw new Error(\"Automatic token refresh response is missing accessToken or expiresAt.\");",
+          "    }",
+          "",
+          "    pm.collectionVariables.set(\"accessToken\", refreshedTokens.accessToken);",
+          "    pm.collectionVariables.set(\"accessTokenExpiresAt\", refreshedTokens.expiresAt);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "accessTokenExpiresAt",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset(\"accessToken\");",
+                  "pm.collectionVariables.unset(\"accessTokenExpiresAt\");",
+                  "pm.collectionVariables.unset(\"refreshToken\");",
+                  "",
+                  "pm.test(\"Login succeeds and saves both tokens\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.tokenType).to.eql(\"Bearer\");",
+                  "    pm.expect(body.accessToken).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.refreshToken).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.expiresAt).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"accessToken\", body.accessToken);",
+                  "    pm.collectionVariables.set(\"accessTokenExpiresAt\", body.expiresAt);",
+                  "    pm.collectionVariables.set(\"refreshToken\", body.refreshToken);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"\",\n  \"password\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates the configured user and saves accessToken and refreshToken to this collection. The refresh session is capped at 15 minutes."
+          },
+          "response": []
+        },
+        {
+          "name": "Refresh access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Refresh succeeds and saves the new access token\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.tokenType).to.eql(\"Bearer\");",
+                  "    pm.expect(body.accessToken).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.expiresAt).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"accessToken\", body.accessToken);",
+                  "    pm.collectionVariables.set(\"accessTokenExpiresAt\", body.expiresAt);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Use the refresh token to issue a new access token without extending the 15-minute session limit."
+          },
+          "response": []
+        },
+        {
+          "name": "Current user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Logout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Logout succeeds\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 204) {",
+                  "    pm.collectionVariables.unset(\"accessToken\");",
+                  "    pm.collectionVariables.unset(\"accessTokenExpiresAt\");",
+                  "    pm.collectionVariables.unset(\"refreshToken\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Revokes the access token and refresh session, then clears both collection tokens after a successful 204 response."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "Create task",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task is created\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Prepare release\",\n  \"description\": \"Release checklist\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/create",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "create"
+              ]
+            },
+            "description": "Create a task, then copy its returned ID into the taskId field of requests that need it."
+          },
+          "response": []
+        },
+        {
+          "name": "List tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/list",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "list"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List assignable users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/assignable-users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "assignable-users"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List task status options",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/status-options",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "status-options"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "View task",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/view?taskId=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "view"
+              ],
+              "query": [
+                {
+                  "key": "taskId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Enter a task UUID in the taskId query parameter to get all its details."
+          },
+          "response": []
+        },
+        {
+          "name": "Update title and description",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"\",\n  \"title\": \"Prepare release\",\n  \"description\": \"Release checklist\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/update",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "update"
+              ]
+            },
+            "description": "Update a task's title and description as its creator. Enter the task UUID in the taskId field."
+          },
+          "response": []
+        },
+        {
+          "name": "Assign an existing user",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"\",\n  \"assigneeUserId\": \"user2\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "assign"
+              ]
+            },
+            "description": "Assign an unassigned task to an existing user. Enter the task UUID in the taskId field; assignment cannot be repeated."
+          },
+          "response": []
+        },
+        {
+          "name": "Update status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"\",\n  \"status\": \"IN_PROGRESS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/update-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                "update-status"
+              ]
+            },
+            "description": "Change status as the task assignee. Enter the assigned task UUID in the taskId field."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete task",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Task is deleted\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/tasks/:taskId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "tasks",
+                ":taskId"
+              ],
+              "variable": [
+                {
+                  "key": "taskId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Enter the task UUID in the taskId path parameter. Only the task creator can delete it."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
